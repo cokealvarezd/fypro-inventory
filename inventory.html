@@ -871,6 +871,10 @@
         Órdenes
         <span id="ordenesBadge" class="sheets-badge hidden"></span>
       </button>
+      <button class="nav-btn" data-vista="cupones">
+        <svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M5.5 3A2.5 2.5 0 003 5.5v2.879a2.5 2.5 0 00.732 1.767l6.5 6.5a2.5 2.5 0 003.536 0l2.878-2.878a2.5 2.5 0 000-3.536l-6.5-6.5A2.5 2.5 0 008.38 3H5.5zM6 7a1 1 0 100-2 1 1 0 000 2z" clip-rule="evenodd"/></svg>
+        Cupones
+      </button>
       <div class="nav-label">Configuración</div>
       <button class="nav-btn" data-vista="productos">
         <svg viewBox="0 0 20 20" fill="currentColor"><path d="M2 3a1 1 0 00-1 1v1a1 1 0 001 1h16a1 1 0 001-1V4a1 1 0 00-1-1H2zm0 4.5h16l-1.68 10.09A2 2 0 0114.33 19H5.67a2 2 0 01-1.97-1.41L2 7.5z"/></svg>
@@ -1379,6 +1383,51 @@ function doGet(e) {
       </div>
     </section>
 
+    <!-- ===== CUPONES ===== -->
+    <section id="sec-cupones" class="inv-section hidden">
+      <div class="page-header" style="padding:32px 0 24px">
+        <div>
+          <div class="page-title">Cupones de descuento</div>
+          <div class="page-subtitle">Códigos que los clientes pueden usar en la tienda online (porcentaje sobre todo el carrito)</div>
+        </div>
+      </div>
+
+      <div class="card" style="padding:20px;margin-bottom:20px">
+        <form onsubmit="crearCupon(); return false" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+          <div class="form-group" style="margin:0;flex:1;min-width:180px">
+            <label class="form-label" for="cuponCodigo">Código</label>
+            <input class="form-control" id="cuponCodigo" placeholder="Ej: BIENVENIDA10" maxlength="30" style="text-transform:uppercase">
+          </div>
+          <div class="form-group" style="margin:0;width:140px">
+            <label class="form-label" for="cuponPorcentaje">Descuento (%)</label>
+            <input class="form-control" id="cuponPorcentaje" type="number" min="1" max="99" step="1" placeholder="10">
+          </div>
+          <button type="submit" class="btn btn-primary">Crear cupón</button>
+        </form>
+        <div style="font-size:.75rem;color:var(--text-muted);margin-top:10px">Entre 4 y 30 caracteres: letras, números, guion o guion bajo. Sin límite de usos ni fecha de vencimiento.</div>
+      </div>
+
+      <div class="card">
+        <div class="table-wrap">
+          <table class="inv-table">
+            <thead>
+              <tr>
+                <th>Código</th>
+                <th class="num">Descuento</th>
+                <th class="num">Usos</th>
+                <th class="num">Total descontado</th>
+                <th>Estado</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="cuponesTableBody">
+              <tr><td colspan="6"><div class="empty-state"><p>Cargando cupones…</p></div></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
   </main>
 </div>
 
@@ -1517,6 +1566,7 @@ const state = {
   productos: [],
   movimientos: [],
   ordenes: [],
+  cupones: [],
   vistaActual: 'dashboard'
 };
 
@@ -1674,6 +1724,7 @@ function renderVista(vista) {
   else if (vista === 'reportes') renderReportes();
   else if (vista === 'configuracion') renderConfiguracion();
   else if (vista === 'ordenes') renderOrdenes();
+  else if (vista === 'cupones') renderCupones();
 }
 
 function toggleSidebar() {
@@ -3349,7 +3400,110 @@ function initFirestore() {
     }
     onListenerReady();
     if (state.vistaActual === 'ordenes') renderOrdenes();
+    if (state.vistaActual === 'cupones') renderCupones();
   }, () => { ordenesOk = true; onListenerReady(); });
+
+  db.collection('cupones').onSnapshot(snap => {
+    state.cupones = snap.docs.map(d => d.data());
+    state.cupones.sort((a, b) => (b.creadoEn || 0) - (a.creadoEn || 0));
+    if (state.vistaActual === 'cupones') renderCupones();
+  }, err => {
+    console.warn('Cupones:', err.code);
+    state.cuponesError = true;
+    if (state.vistaActual === 'cupones') renderCupones();
+  });
+}
+
+// ======================== CUPONES ========================
+const CUPON_RE = /^[A-Z0-9_-]{4,30}$/;
+
+function renderCupones() {
+  const tbody = document.getElementById('cuponesTableBody');
+  if (!tbody) return;
+
+  if (state.cuponesError) {
+    tbody.innerHTML = `<tr><td colspan="6"><div class="empty-state">
+      <h3>No se pueden leer los cupones</h3>
+      <p>Faltan permisos en las reglas de Firestore para la colección "cupones".</p>
+    </div></td></tr>`;
+    return;
+  }
+
+  if (state.cupones.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="6"><div class="empty-state">
+      <h3>Sin cupones</h3><p>Crea el primero con el formulario de arriba.</p>
+    </div></td></tr>`;
+    return;
+  }
+
+  // Usos reales: órdenes pagadas o despachadas que usaron el código
+  const usos = {};
+  state.ordenes.forEach(o => {
+    if ((o.estado !== 'pagada' && o.estado !== 'despachada') || !o.cupon || !o.cupon.codigo) return;
+    const u = usos[o.cupon.codigo] || (usos[o.cupon.codigo] = { n: 0, monto: 0 });
+    u.n += 1;
+    u.monto += o.descuento || 0;
+  });
+
+  tbody.innerHTML = state.cupones.map(c => {
+    const u = usos[c.codigo] || { n: 0, monto: 0 };
+    const cod = escapeHtml(c.codigo);
+    return `
+      <tr>
+        <td style="font-family:monospace;font-weight:600">${cod}</td>
+        <td class="num">${escapeHtml(String(c.porcentaje))}%</td>
+        <td class="num">${u.n}</td>
+        <td class="num">${formatearMoneda(u.monto)}</td>
+        <td><span class="badge ${c.activo ? 'badge-pagada' : 'badge-rechazada'}">${c.activo ? 'Activo' : 'Inactivo'}</span></td>
+        <td style="text-align:right;white-space:nowrap">
+          <button class="btn btn-secondary btn-sm" onclick="toggleCupon('${cod}')">${c.activo ? 'Desactivar' : 'Activar'}</button>
+          <button class="btn btn-danger btn-sm" onclick="eliminarCupon('${cod}')">Eliminar</button>
+        </td>
+      </tr>`;
+  }).join('');
+}
+
+async function crearCupon() {
+  if (!db) { toast('Sin conexión a base de datos', 'error'); return; }
+  const codigo = document.getElementById('cuponCodigo').value.trim().toUpperCase();
+  const porcentaje = Number(document.getElementById('cuponPorcentaje').value);
+
+  if (!CUPON_RE.test(codigo)) { toast('Código inválido: 4 a 30 caracteres (letras, números, - o _)', 'error'); return; }
+  if (!Number.isInteger(porcentaje) || porcentaje < 1 || porcentaje > 99) { toast('El descuento debe ser un entero entre 1 y 99', 'error'); return; }
+  if (state.cupones.some(c => c.codigo === codigo)) { toast('Ya existe un cupón con ese código', 'error'); return; }
+
+  try {
+    await db.collection('cupones').doc(codigo).set({ codigo, porcentaje, activo: true, creadoEn: Date.now() });
+    document.getElementById('cuponCodigo').value = '';
+    document.getElementById('cuponPorcentaje').value = '';
+    toast(`Cupón ${codigo} creado`, 'success');
+  } catch (err) {
+    console.error(err);
+    toast('Error al crear el cupón', 'error');
+  }
+}
+
+async function toggleCupon(codigo) {
+  const c = state.cupones.find(x => x.codigo === codigo);
+  if (!c || !db) return;
+  try {
+    await db.collection('cupones').doc(codigo).update({ activo: !c.activo });
+    toast(`Cupón ${codigo} ${c.activo ? 'desactivado' : 'activado'}`, 'success');
+  } catch (err) {
+    console.error(err);
+    toast('Error al actualizar el cupón', 'error');
+  }
+}
+
+async function eliminarCupon(codigo) {
+  if (!db || !confirm(`¿Eliminar el cupón ${codigo}? Las órdenes que ya lo usaron conservan su descuento.`)) return;
+  try {
+    await db.collection('cupones').doc(codigo).delete();
+    toast(`Cupón ${codigo} eliminado`, 'success');
+  } catch (err) {
+    console.error(err);
+    toast('Error al eliminar el cupón', 'error');
+  }
 }
 
 // ======================== ÓRDENES ========================
@@ -3413,6 +3567,10 @@ function renderOrdenes() {
       return `<li>${escapeHtml(nombre)} — x${i.cantidad}${precio ? ` · ${precio} c/u` : ''}</li>`;
     }).join('');
 
+    const cuponDetalle = o.cupon?.codigo
+      ? `<li style="color:var(--success)">Cupón ${escapeHtml(o.cupon.codigo)} (−${escapeHtml(String(o.cupon.porcentaje))}%): −${formatearMoneda(o.descuento || 0)}</li>`
+      : '';
+
     const despachoDetalle = o.despacho?.tipo === 'retiro'
       ? `Retiro en ${o.despacho.tienda === 'TINYSHOP' ? 'TinyShop' : 'Tienda Principal'}`
       : [o.despacho?.direccion, o.despacho?.comuna, o.despacho?.region].filter(Boolean).map(escapeHtml).join(', ');
@@ -3446,7 +3604,7 @@ function renderOrdenes() {
             <div class="orden-detalle-grid">
               <div class="orden-detalle-block">
                 <strong>Productos</strong>
-                <ul class="orden-items-list">${itemsDetalle}</ul>
+                <ul class="orden-items-list">${itemsDetalle}${cuponDetalle}</ul>
               </div>
               <div class="orden-detalle-block">
                 <strong>Contacto</strong>
