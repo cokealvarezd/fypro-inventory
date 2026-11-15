@@ -2631,7 +2631,8 @@ function actualizarMontoInfo() {
   });
   const esperado = formMov.items.reduce((s, it) => {
     const p = state.productos.find(x => x.id === it.productoId);
-    return s + (p && p.precioVenta ? p.precioVenta * (it.cantidad || 0) : 0);
+    const precio = p ? (p.precioVentaIVA ?? p.precioVenta ?? 0) : 0;
+    return s + precio * (it.cantidad || 0);
   }, 0);
 
   if (!esperado) { info.textContent = ''; info.className = 'monto-info'; return; }
