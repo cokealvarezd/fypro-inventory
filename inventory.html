@@ -379,6 +379,7 @@
     .toggle-sw input:checked + .toggle-track { background:var(--primary) }
     .toggle-sw input:checked + .toggle-track:before { transform:translateX(16px) }
     .badge-tinyshop  { background: #fdf4ff; color: #9333ea; border: 1px solid #e9d5ff; }
+    .badge-ajuste    { background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; }
     .badge-ruta { display:inline-flex; align-items:center; gap:4px; font-size:.75rem; font-weight:500; }
     .badge-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
     .stock-zero { color: var(--danger); font-weight: 700; }
@@ -954,10 +955,11 @@
                 <th class="num">Principal</th>
                 <th class="num">TinyShop</th>
                 <th class="num">Total</th>
+                <th></th>
               </tr>
             </thead>
             <tbody id="stockTableBody">
-              <tr><td colspan="6"><div class="empty-state"><p>No hay productos registrados.</p></div></td></tr>
+              <tr><td colspan="7"><div class="empty-state"><p>No hay productos registrados.</p></div></td></tr>
             </tbody>
           </table>
         </div>
@@ -1080,6 +1082,7 @@
               <option value="COMPRA">Compra</option>
               <option value="VENTA">Venta</option>
               <option value="TRASLADO">Traslado</option>
+              <option value="AJUSTE">Ajuste de stock</option>
             </select>
           </div>
           <div class="filter-group">
@@ -1506,6 +1509,51 @@ function doGet(e) {
   </div>
 </div>
 
+<!-- ===== MODAL AJUSTE DE STOCK ===== -->
+<div id="modalAjuste" class="inv-modal hidden">
+  <div class="modal-overlay" onclick="cerrarModalAjuste()"></div>
+  <div class="modal-box" style="max-width:460px">
+    <div class="modal-header">
+      <h3>Ajustar stock</h3>
+      <button class="modal-close" onclick="cerrarModalAjuste()">&#215;</button>
+    </div>
+    <div class="modal-body">
+      <input type="hidden" id="ajusteProductoId">
+      <div id="ajusteProductoNombre" style="font-weight:700;margin-bottom:6px"></div>
+      <div style="font-size:.8rem;color:var(--text-muted);margin-bottom:16px">Solo cambia el stock. No registra compra ni venta, y no afecta ingresos, costos ni reportes.</div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label" for="ajusteUbicacion">Ubicación</label>
+          <select class="form-control" id="ajusteUbicacion" onchange="actualizarVistaAjuste()">
+            <option value="PRINCIPAL">Principal</option>
+            <option value="TINYSHOP">TinyShop</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="ajusteOperacion">Operación</label>
+          <select class="form-control" id="ajusteOperacion" onchange="actualizarVistaAjuste()">
+            <option value="SUMAR">Sumar (+)</option>
+            <option value="RESTAR">Restar (−)</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="ajusteCantidad">Cantidad</label>
+        <input class="form-control" id="ajusteCantidad" type="number" min="1" step="1" placeholder="Ej: 3" oninput="actualizarVistaAjuste()" onkeydown="if(event.key==='Enter'){guardarAjusteStock()}">
+        <div id="ajustePreview" class="monto-info"></div>
+      </div>
+      <div class="form-group" style="margin-bottom:0">
+        <label class="form-label" for="ajusteMotivo">Motivo <span style="color:var(--text-muted);font-weight:400">(opcional)</span></label>
+        <input class="form-control" id="ajusteMotivo" maxlength="120" placeholder="Ej: conteo físico, merma, regalo, muestra">
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" onclick="cerrarModalAjuste()">Cancelar</button>
+      <button class="btn btn-primary" onclick="guardarAjusteStock()">Guardar ajuste</button>
+    </div>
+  </div>
+</div>
+
 <!-- ===== MODAL MAPEO FACTURA ===== -->
 <div id="modalMapeo" class="inv-modal hidden">
   <div class="modal-overlay" onclick="cerrarModalMapeo()"></div>
@@ -1693,6 +1741,8 @@ function computeStock() {
       if (mov.tipo === 'TRASLADO') {
         stock[item.productoId][mov.ubicacion]         = (stock[item.productoId][mov.ubicacion]         || 0) - item.cantidad;
         stock[item.productoId][mov.ubicacionDestino]  = (stock[item.productoId][mov.ubicacionDestino]  || 0) + item.cantidad;
+      } else if (mov.tipo === 'AJUSTE') {
+        stock[item.productoId][mov.ubicacion] = (stock[item.productoId][mov.ubicacion] || 0) + item.cantidad;
       } else {
         const delta = mov.tipo === 'COMPRA' ? 1 : -1;
         stock[item.productoId][mov.ubicacion] = (stock[item.productoId][mov.ubicacion] || 0) + delta * item.cantidad;
@@ -1771,7 +1821,7 @@ function renderDashboard() {
   // Stock table
   const tbody = document.getElementById('stockTableBody');
   if (activos.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="6"><div class="empty-state"><p>No hay productos registrados aún.</p></div></td></tr>';
+    tbody.innerHTML = '<tr><td colspan="7"><div class="empty-state"><p>No hay productos registrados aún.</p></div></td></tr>';
     return;
   }
 
@@ -1787,8 +1837,85 @@ function renderDashboard() {
       <td class="num">${s.PRINCIPAL}</td>
       <td class="num">${s.TINYSHOP}</td>
       <td class="num ${totalClass}"><strong>${total}</strong></td>
+      <td style="text-align:right">
+        <button class="hist-action-btn" onclick="abrirAjusteStock('${escapeHtml(p.id)}')" title="Ajustar stock manualmente">
+          <svg width="14" height="14" viewBox="0 0 20 20" fill="currentColor"><path d="M13.586 3.586a2 2 0 112.828 2.828l-.793.793-2.828-2.828.793-.793zM11.379 5.793L3 14.172V17h2.828l8.38-8.379-2.83-2.828z"/></svg>
+        </button>
+      </td>
     </tr>`;
   }).join('');
+}
+
+// ======================== AJUSTE MANUAL DE STOCK ========================
+function abrirAjusteStock(productoId) {
+  const p = state.productos.find(x => x.id === productoId);
+  if (!p) return;
+  document.getElementById('ajusteProductoId').value = p.id;
+  document.getElementById('ajusteProductoNombre').textContent = `${p.marca} ${p.nombre}`;
+  document.getElementById('ajusteUbicacion').value = 'PRINCIPAL';
+  document.getElementById('ajusteOperacion').value = 'SUMAR';
+  document.getElementById('ajusteCantidad').value = '';
+  document.getElementById('ajusteMotivo').value = '';
+  actualizarVistaAjuste();
+  document.getElementById('modalAjuste').classList.remove('hidden');
+  document.getElementById('ajusteCantidad').focus();
+}
+
+function cerrarModalAjuste() {
+  document.getElementById('modalAjuste').classList.add('hidden');
+}
+
+function leerAjuste() {
+  const productoId = document.getElementById('ajusteProductoId').value;
+  const ubicacion = document.getElementById('ajusteUbicacion').value;
+  const operacion = document.getElementById('ajusteOperacion').value;
+  const cantidad = parseInt(document.getElementById('ajusteCantidad').value, 10);
+  const actual = (computeStock()[productoId] || {})[ubicacion] || 0;
+  const delta = Number.isInteger(cantidad) && cantidad > 0 ? (operacion === 'SUMAR' ? cantidad : -cantidad) : 0;
+  return { productoId, ubicacion, delta, actual, resultado: actual + delta };
+}
+
+function actualizarVistaAjuste() {
+  const a = leerAjuste();
+  const el = document.getElementById('ajustePreview');
+  const nombreUbic = a.ubicacion === 'PRINCIPAL' ? 'Principal' : 'TinyShop';
+  if (!a.delta) {
+    el.className = 'monto-info';
+    el.textContent = `Stock actual en ${nombreUbic}: ${a.actual}`;
+    return;
+  }
+  el.className = a.resultado < 0 ? 'monto-info descuento' : 'monto-info ok';
+  el.textContent = `Stock en ${nombreUbic}: ${a.actual} → ${a.resultado}` + (a.resultado < 0 ? ' (no puede quedar negativo)' : '');
+}
+
+function guardarAjusteStock() {
+  const a = leerAjuste();
+  if (!a.delta) { toast('Ingresa una cantidad entera mayor a 0', 'error'); return; }
+  if (a.resultado < 0) { toast('El stock no puede quedar negativo', 'error'); return; }
+
+  const motivo = document.getElementById('ajusteMotivo').value.trim();
+  const mov = {
+    id: generarId('mov'),
+    tipo: 'AJUSTE',
+    ubicacion: a.ubicacion,
+    ubicacionDestino: null,
+    montoTotal: null,
+    fecha: hoy(),
+    comentario: motivo ? `Ajuste manual: ${motivo}` : 'Ajuste manual de stock',
+    items: [{ productoId: a.productoId, cantidad: a.delta }],
+    creadoEn: Date.now()
+  };
+
+  state.movimientos.unshift(mov);
+  guardarDatos();
+  if (db) {
+    db.collection('movimientos').doc(mov.id).set(mov)
+      .catch(() => toast('Error al guardar el ajuste en la base de datos', 'error'));
+    sincronizarStockFirestore([a.productoId]);
+  }
+  cerrarModalAjuste();
+  renderVista(state.vistaActual);
+  toast(`Stock ajustado: ${a.actual} → ${a.resultado}`, 'success');
 }
 
 // ======================== PRODUCTS ========================
@@ -2378,11 +2505,14 @@ function renderHistorial() {
       ? '<span class="badge badge-compra"><span class="badge-dot"></span>Compra</span>'
       : m.tipo === 'VENTA'
         ? '<span class="badge badge-venta"><span class="badge-dot"></span>Venta</span>'
-        : '<span class="badge badge-traslado"><span class="badge-dot"></span>Traslado</span>';
+        : m.tipo === 'AJUSTE'
+          ? '<span class="badge badge-ajuste"><span class="badge-dot"></span>Ajuste</span>'
+          : '<span class="badge badge-traslado"><span class="badge-dot"></span>Traslado</span>';
 
     const itemsText = m.items.map(it => {
       const nombre = nombreProducto(it.productoId);
-      return `<div>${escapeHtml(nombre)} <strong>×${it.cantidad}</strong></div>`;
+      const cant = m.tipo === 'AJUSTE' ? `${it.cantidad > 0 ? '+' : '−'}${Math.abs(it.cantidad)}` : `×${it.cantidad}`;
+      return `<div>${escapeHtml(nombre)} <strong>${cant}</strong></div>`;
     }).join('');
 
     let montoCell = '—';
@@ -2417,9 +2547,9 @@ function renderHistorial() {
       <td style="font-size:.85rem;max-width:220px;color:var(--text-muted)">${escapeHtml(m.comentario)}</td>
       <td class="num" style="font-size:.83rem">${montoCell}</td>
       <td style="white-space:nowrap">
-        <button class="hist-action-btn" onclick="editarMovimiento('${escapeHtml(m.id)}')" title="Editar">
+        ${m.tipo === 'AJUSTE' ? '' : `<button class="hist-action-btn" onclick="editarMovimiento('${escapeHtml(m.id)}')" title="Editar">
           <svg width="14" height="14" viewBox="0 0 20 20" fill="currentColor"><path d="M13.586 3.586a2 2 0 112.828 2.828l-.793.793-2.828-2.828.793-.793zM11.379 5.793L3 14.172V17h2.828l8.38-8.379-2.83-2.828z"/></svg>
-        </button>
+        </button>`}
         <button class="hist-action-btn hist-action-del" onclick="eliminarMovimiento('${escapeHtml(m.id)}')" title="Eliminar">
           <svg width="14" height="14" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clip-rule="evenodd"/></svg>
         </button>

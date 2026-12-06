@@ -57,7 +57,7 @@ state.movimientos // Array de movimientos
 // Movimiento
 {
   id,            // generado con generarId('mov')
-  tipo,          // 'COMPRA' | 'VENTA'
+  tipo,          // 'COMPRA' | 'VENTA' | 'TRASLADO' | 'AJUSTE'
   ubicacion,     // 'PRINCIPAL' | 'TINYSHOP'
   fecha,         // 'YYYY-MM-DD'
   comentario,
@@ -74,6 +74,7 @@ state.movimientos // Array de movimientos
 
 - **COMPRA** → aumenta stock
 - **VENTA** → disminuye stock
+- **AJUSTE** → corrección manual de stock desde el Dashboard; `items[].cantidad` va con signo (+ suma, − resta), sin monto. No cuenta como ingreso ni costo en reportes. Si se agrega lógica que calcule stock, debe sumar `cantidad` tal cual para AJUSTE (también en `fypro-store`: `lib/firestore.ts` y `app/api/reporte-semanal/route.ts`)
 
 ## Convenciones de código
 
